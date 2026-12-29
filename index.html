@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Minha Casa Nova</title>
+<style>
+:root{--bg:#fbfaf6;--card:#fff;--beige:#f0e9da;--sage:#6f8f72;--deep:#2f4a39;--gold:#b08d3e;--ink:#26302a;--mute:#6d746b;--line:#e6dfce}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+main,header{max-width:980px;margin:auto;padding:14px}
+h1,h2,h3,.big{font-family:Georgia,serif;font-weight:500;margin:0;color:var(--deep)}
+h1{font-size:1.5rem}h2{font-size:1.25rem;margin:18px 0 10px}h3{font-size:1.05rem}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:8px;overflow-x:auto}
+button,.btn,input,select,textarea{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;min-height:42px}
+button,.btn{cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button.on,button.main{background:var(--deep);border-color:var(--deep);color:#fff}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.hero{background:var(--beige);border-radius:20px;padding:20px;border-top:3px solid var(--gold)}
+.big{font-size:2.2rem}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.stats{display:grid;gap:8px;grid-template-columns:repeat(2,1fr);margin-top:12px}
+.stats b{display:block;font-size:1.1rem;color:var(--deep)}
+small{color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;min-width:0;overflow-wrap:anywhere}
+.room{cursor:pointer;text-align:left;display:block;width:100%}
+.bar{height:8px;background:#e4ddca;border-radius:9px;overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--sage),var(--gold))}
+.price{font-size:1.35rem;font-weight:700;color:var(--deep)}
+.tag{display:inline-block;border-radius:20px;background:var(--beige);padding:1px 9px;font-size:.8rem;margin-right:4px}
+.alta{background:#f6dfd5}.comprado{background:#dcebdd}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.photo{width:100%;height:150px;object-fit:cover;border-radius:10px;margin-bottom:8px}
+.filters{display:grid;gap:8px;grid-template-columns:repeat(2,1fr);margin:10px 0}.filters input{grid-column:1/-1}
+dialog{border:0;border-radius:18px;padding:18px;width:min(460px,94vw);max-height:90dvh;background:var(--bg)}
+dialog::backdrop{background:#2f4a3977}
+label{display:block;margin-top:10px;font-size:.85rem;color:var(--mute)}
+label input,label select,label textarea{display:block;width:100%;font-size:16px;color:var(--ink)}
+textarea{width:100%;min-height:220px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--deep);color:#fff;padding:10px 16px;border-radius:12px;display:none;z-index:9;width:max-content;max-width:90vw}
+@media(min-width:700px){.stats{grid-template-columns:repeat(5,1fr)}.filters{grid-template-columns:2fr repeat(4,1fr)}.filters input{grid-column:auto}}
+</style>
+</head>
+<body>
+<header><h1>🏡 Minha Casa Nova</h1></header>
+<nav id="nav"></nav>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+<script>
+'use strict';
+const KEY='minhaCasaNova.v1', $=s=>document.querySelector(s);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const brl=v=>(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const dt=s=>s?s.slice(0,10).split('-').reverse().join('/'):'';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'';
+const PRIO={baixa:'Baixa',media:'Média',alta:'Alta'}, STAT={quero:'Quero comprar',pesquisando:'Pesquisando',comprado:'Comprado'};
+const ICONS=['🛋️','🍳','🛏️','🚿','🧺','🪴','📦','💻','🍽️','🚗','🧸','🔧'];
+const initial=()=>({version:1,notes:'',rooms:['Sala','Cozinha','Quarto','Banheiro','Lavanderia','Varanda','Outros'].map((name,i)=>({id:'r'+i,name,icon:ICONS[i]})),products:[]});
+
+/* ---------- Persistência: troque este objeto para usar Supabase ou outra API ---------- */
+const store={
+  load(){const t=localStorage.getItem(KEY);return t?validate(JSON.parse(t)):initial()},
+  save(data){localStorage.setItem(KEY,JSON.stringify(data))}
+};
+/* ---------- Futura integração de preços ----------
+   Implemente fetchPrice(produto) para devolver um número ou null.
+   Hoje não há integração: nenhum preço é monitorado automaticamente. */
+const priceProvider={async fetchPrice(){return null}};
+
+/* ---------- Regras de cálculo (em centavos, sem erro de arredondamento) ---------- */
+const cents=v=>Math.round((+v||0)*100);
+const subtotal=p=>cents(p.price)*p.qty/100;
+const paid=p=>p.status!=='comprado'?0:(p.paid??subtotal(p));
+function totals(list){
+  let est=0,spent=0,left=0,done=0;
+  for(const p of list){est+=cents(subtotal(p));if(p.status==='comprado'){spent+=cents(paid(p));done++}else left+=cents(subtotal(p))}
+  return{est:est/100,spent:spent/100,left:left/100,count:list.length,done,pct:list.length?Math.round(done/list.length*100):0};
+}
+function setPrice(p,price){
+  if(cents(price)===cents(p.price))return;
+  p.history.push({from:p.price,to:price,date:new Date().toISOString()});p.price=price;
+}
+/* aceita 1299,90 | 1.299,90 | 1.299 | 1299.90 */
+function parseMoney(s){
+  s=String(s).replace(/R\$|\s/g,'');
+  if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');else if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,'');
+  return s!==''&&isFinite(s)&&+s>=0?+s:null;
+}
+function validate(d){
+  if(!d||!Array.isArray(d.rooms)||!d.rooms.length||!Array.isArray(d.products))throw Error('formato');
+  const clean=id=>/^[\w-]+$/.test(id);
+  if(!d.rooms.every(r=>clean(r.id)&&r.name))throw Error('cômodos');
+  for(const p of d.products){
+    if(!clean(p.id)||!p.name||!(+p.price>=0)||!(+p.qty>=1)||!STAT[p.status]||!PRIO[p.priority]||!d.rooms.some(r=>r.id===p.room))throw Error('produto');
+    p.price=+p.price;p.qty=+p.qty;p.history=Array.isArray(p.history)?p.history:[];p.paid=p.paid==null?null:+p.paid;
+  }
+  d.notes=String(d.notes||'');return d;
+}
+
+let db,canSave=true,view='inicio',roomId=null,f={q:'',room:'',prio:'',status:'',sort:''};
+try{db=store.load()}catch(e){db=initial();canSave=false}
+function save(){
+  if(!canSave)return toast('Não foi possível ler os dados salvos. Nada será sobrescrito. Importe um backup.');
+  try{store.save(db)}catch(e){toast('Não salvou: armazenamento cheio ou bloqueado. Exporte um backup.')}
+}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
+const commit=()=>{save();render()};
+const room=id=>db.rooms.find(r=>r.id===id);
+const bar=p=>`<div class="bar" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p}%"></i></div>`;
+const opts=(o,sel,first)=>(first?`<option value="">${first}</option>`:'')+Object.entries(o).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${esc(v)}</option>`).join('');
+const roomOpts=()=>Object.fromEntries(db.rooms.map(r=>[r.id,r.icon+' '+r.name]));
+const btn=(a,label,id='',cls='')=>`<button class="${cls}" data-a="${a}" data-id="${id}">${label}</button>`;
+
+function summary(t,title){
+  return `<section class="hero"><small>${title}</small><div class="big">${brl(t.est)}</div>${bar(t.pct)}
+  <small>${t.pct}% concluído (${t.done} de ${t.count} produtos)</small>
+  <div class="stats">${[['Já gasto',brl(t.spent)],['Falta gastar',brl(t.left)],['Gasto + falta',brl((cents(t.spent)+cents(t.left))/100)],['Produtos',t.count],['Comprados',t.done]]
+  .map(([a,b])=>`<div><small>${a}</small><b>${b}</b></div>`).join('')}</div></section>`;
+}
+function card(p){
+  const r=room(p.room),u=safeUrl(p.link);
+  return `<article class="card">${/^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(p.photo||'')?`<img class="photo" src="${p.photo}" alt="">`:''}
+  <h3>${esc(p.name)}</h3><small>${esc(r.icon+' '+r.name)}</small><div><span class="tag ${p.priority}">Prioridade ${PRIO[p.priority].toLowerCase()}</span><span class="tag ${p.status}">${STAT[p.status]}</span></div>
+  <div class="price">${brl(subtotal(p))}</div><small>${p.qty} × ${brl(p.price)}</small>
+  ${p.status==='comprado'?`<div>Pago: <b>${brl(paid(p))}</b>${p.boughtAt?' em '+dt(p.boughtAt):''}</div>`:''}
+  ${p.notes?`<p>${esc(p.notes)}</p>`:''}
+  ${p.history.length?`<details><summary>Histórico de preços (${p.history.length})</summary>${p.history.slice().reverse().map(h=>`<div><small>${dt(h.date)}: ${brl(h.from)} para ${brl(h.to)}</small></div>`).join('')}</details>`:''}
+  <div class="row">${u?`<a class="btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Abrir loja</a>`:''}
+  ${p.status!=='comprado'?btn('buy','Marcar como comprado',p.id,'main'):''}${btn('price','Atualizar preço',p.id)}${btn('edit','Editar',p.id)}${btn('del','Excluir',p.id)}</div></article>`;
+}
+const cards=l=>l.length?`<div class="grid">${l.map(card).join('')}</div>`:'<p><small>Nenhum produto aqui ainda. Toque em “Adicionar produto”.</small></p>';
+
+function filtered(){
+  const n=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const l=db.products.filter(p=>n(p.name+' '+(p.notes||'')).includes(n(f.q))&&(!f.room||p.room===f.room)&&(!f.prio||p.priority===f.prio)&&(!f.status||p.status===f.status));
+  if(f.sort)l.sort((a,b)=>(a.price-b.price)*(f.sort==='asc'?1:-1));
+  return l;
+}
+function render(){
+  $('#nav').innerHTML=[['inicio','Início'],['produtos','Produtos'],['compras','Compras'],['notas','Anotações'],['dados','Backup']]
+    .map(([v,l])=>btn('go',l,v,view===v?'on':'')).join('');
+  const add='<div class="row">'+btn('new','Adicionar produto','','main')+'</div>';
+  let h='';
+  if(view==='inicio'){
+    h=summary(totals(db.products),'Valor total estimado')+add+'<h2>Cômodos</h2><div class="grid">'+db.rooms.map(r=>{const t=totals(db.products.filter(p=>p.room===r.id));
+      return `<button class="card room" data-a="room" data-id="${r.id}"><h3>${esc(r.icon+' '+r.name)}</h3><div class="price">${brl(t.est)}</div><small>Falta ${brl(t.left)}</small>${bar(t.pct)}<small>${t.done} de ${t.count} comprados</small></button>`}).join('')+'</div><div class="row">'+btn('newroom','Criar cômodo')+'</div>';
+  }else if(view==='comodo'&&room(roomId)){
+    const r=room(roomId),l=db.products.filter(p=>p.room===r.id);
+    h=`<h2>${esc(r.icon+' '+r.name)}</h2>`+summary(totals(l),'Total estimado do cômodo')+add+'<div class="row">'+btn('editroom','Editar cômodo',r.id)+btn('delroom','Excluir cômodo',r.id)+'</div><h2>Produtos</h2>'+cards(l);
+  }else if(view==='produtos'){
+    h=add+`<div class="filters"><input id="fq" type="search" placeholder="Pesquisar produto" aria-label="Pesquisar" value="${esc(f.q)}">
+    <select data-f="room" aria-label="Cômodo">${opts(roomOpts(),f.room,'Todos os cômodos')}</select><select data-f="prio" aria-label="Prioridade">${opts(PRIO,f.prio,'Prioridades')}</select>
+    <select data-f="status" aria-label="Status">${opts(STAT,f.status,'Todos os status')}</select><select data-f="sort" aria-label="Ordenar">${opts({asc:'Menor preço',desc:'Maior preço'},f.sort,'Ordem de cadastro')}</select></div><div id="list">${cards(filtered())}</div>`;
+  }else if(view==='compras'){
+    const l=db.products.filter(p=>p.status==='comprado').sort((a,b)=>(b.boughtAt||'').localeCompare(a.boughtAt||''));
+    h=`<h2>Histórico de compras</h2><p>Total gasto: <b class="price">${brl(totals(l).spent)}</b></p>`+cards(l);
+  }else if(view==='notas'){
+    h=`<h2>Anotações da casa</h2><textarea id="notes" aria-label="Anotações" placeholder="Medidas, voltagem, ideias…">${esc(db.notes)}</textarea><small>Salva enquanto você digita.</small>`;
+  }else if(view==='dados'){
+    h=`<h2>Backup e exportação</h2><p>Os dados ficam só neste navegador. Exporte um backup com frequência.</p><div class="row">${btn('json','Exportar backup (JSON)','','main')}${btn('csv','Exportar planilha (CSV)')}</div>
+    <label>Importar backup (substitui os dados atuais)<input type="file" id="imp" accept=".json,application/json"></label>
+    <h2>Demonstração</h2><div class="row">${btn('demo','Carregar exemplos')}${btn('nodemo','Remover exemplos')}</div>`;
+  }else{view='inicio';return render()}
+  $('#app').innerHTML=h;
+}
+
+function openForm(title,html,onSave){
+  const d=$('#dlg');
+  d.innerHTML=`<form><h3>${title}</h3>${html}<div class="row"><button class="main">Salvar</button><button type="button" data-a="close">Cancelar</button></div></form>`;
+  d.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await onSave(e.target.elements)!==false){d.close();commit()}};
+  d.showModal();
+}
+function shrink(file){
+  return new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(file);
+    i.onload=()=>{const k=Math.min(1,600/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;
+      const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.7))};
+    i.onerror=no;i.src=u});
+}
+function productForm(p,buying){
+  const v=p||{name:'',room:view==='comodo'?roomId:db.rooms[0].id,link:'',price:'',qty:1,priority:'media',status:'quero',notes:''};
+  const status=buying?'comprado':v.status, money=n=>n===''||n==null?'':String(n).replace('.',',');
+  openForm(buying?'Registrar compra':p?'Editar produto':'Novo produto',`
+  <label>Nome<input name="name" required value="${esc(v.name)}"></label>
+  <label>Cômodo<select name="room">${opts(roomOpts(),v.room)}</select></label>
+  <label>Link de compra<input name="link" type="url" placeholder="https://" value="${esc(v.link)}"></label>
+  <label>Preço unitário atual (R$)<input name="price" inputmode="decimal" required value="${money(v.price)}"></label>
+  <label>Quantidade<input name="qty" type="number" min="1" step="1" required value="${v.qty}"></label>
+  <label>Prioridade<select name="priority">${opts(PRIO,v.priority)}</select></label>
+  <label>Status<select name="status">${opts(STAT,status)}</select></label>
+  <label>Data da compra (se comprado)<input name="boughtAt" type="date" value="${v.boughtAt||(buying?today():'')}"></label>
+  <label>Total pago, todas as unidades (vazio = subtotal)<input name="paid" inputmode="decimal" value="${money(v.paid)}"></label>
+  <label>Observações<input name="notes" value="${esc(v.notes)}"></label>
+  <label>Foto (opcional)<input name="photo" type="file" accept="image/*"></label>
+  ${v.photo?'<label><input name="nophoto" type="checkbox" style="display:inline;width:auto;min-height:0"> Remover foto</label>':''}`,
+  async e=>{
+    const price=parseMoney(e.price.value),pd=e.paid.value.trim()?parseMoney(e.paid.value):null,name=e.name.value.trim(),link=e.link.value.trim();
+    if(!name||price===null||(e.paid.value.trim()&&pd===null))return toast('Confira o nome e os valores.'),false;
+    if(link&&!safeUrl(link))return toast('O link precisa começar com http:// ou https://'),false;
+    let photo=e.nophoto?.checked?'':v.photo||'';
+    if(e.photo.files[0])try{photo=await shrink(e.photo.files[0])}catch(x){return toast('Não consegui ler essa foto.'),false}
+    const bought=e.status.value==='comprado';
+    const data={name,room:e.room.value,link,qty:+e.qty.value,priority:e.priority.value,status:e.status.value,notes:e.notes.value.trim(),photo,
+      boughtAt:bought?e.boughtAt.value||today():'',paid:bought?pd??(cents(price)*e.qty.value/100):null};
+    if(p){setPrice(p,price);Object.assign(p,data)}else db.products.push({id:uid(),price,history:[],...data});
+  });
+}
+function roomForm(r){
+  openForm(r?'Editar cômodo':'Novo cômodo',`<label>Nome<input name="name" required value="${esc(r?.name)}"></label>
+  <label>Ícone<select name="icon">${opts(Object.fromEntries(ICONS.map(i=>[i,i])),r?.icon||'📦')}</select></label>`,e=>{
+    const name=e.name.value.trim();if(!name)return false;
+    if(r)Object.assign(r,{name,icon:e.icon.value});else db.rooms.push({id:uid(),name,icon:e.icon.value});
+  });
+}
+function download(name,text,type){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function csv(){
+  const q=v=>'"'+String(v??'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"',n=v=>v.toFixed(2).replace('.',',');
+  return '\ufeff'+[['Produto','Cômodo','Preço','Qtd','Subtotal','Prioridade','Status','Pago','Data','Link','Observações'],
+  ...db.products.map(p=>[p.name,room(p.room).name,n(p.price),p.qty,n(subtotal(p)),PRIO[p.priority],STAT[p.status],p.status==='comprado'?n(paid(p)):'',dt(p.boughtAt),p.link,p.notes])].map(r=>r.map(q).join(';')).join('\r\n');
+}
+/* exclusões pedem um segundo toque */
+function sure(b){if(b.dataset.ok)return true;const t=b.textContent;b.dataset.ok=1;b.textContent='Confirmar exclusão?';setTimeout(()=>{delete b.dataset.ok;b.textContent=t},3000);return false}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const{a,id}=b.dataset,p=db.products.find(x=>x.id===id);
+  if(a==='go'){view=id;render()}
+  if(a==='room'){view='comodo';roomId=id;render();scrollTo(0,0)}
+  if(a==='close')$('#dlg').close();
+  if(a==='new')productForm();
+  if(a==='edit')productForm(p);
+  if(a==='buy')productForm(p,true);
+  if(a==='price')openForm('Atualizar preço',`<label>${esc(p.name)}: novo preço unitário (R$)<input name="price" inputmode="decimal" required></label>`,el=>{
+    const v=parseMoney(el.price.value);if(v===null)return toast('Preço inválido.'),false;setPrice(p,v)});
+  if(a==='del'&&sure(b)){db.products=db.products.filter(x=>x!==p);commit()}
+  if(a==='newroom')roomForm();
+  if(a==='editroom')roomForm(room(id));
+  if(a==='delroom'){
+    const rest=db.rooms.filter(r=>r.id!==id);
+    if(!rest.length)return toast('Mantenha pelo menos um cômodo.');
+    if(!sure(b))return;
+    const to=rest.find(r=>r.name==='Outros')||rest[0];
+    db.products.forEach(x=>{if(x.room===id)x.room=to.id});db.rooms=rest;view='inicio';commit();toast('Cômodo excluído. Produtos movidos para '+to.name+'.');
+  }
+  if(a==='json')download(`minha-casa-nova-${today()}.json`,JSON.stringify(db,null,2),'application/json');
+  if(a==='csv')download('minha-casa-nova.csv',csv(),'text/csv;charset=utf-8');
+  if(a==='demo'){
+    if(db.products.some(x=>x.demo))return toast('Os exemplos já foram carregados.');
+    [['Sofá',1500,1,'alta',0],['Jogo de panelas',350,1,'media',1],['Toalhas',40,4,'baixa',3]].forEach(([n,price,qty,priority,i])=>
+      db.products.push({id:uid(),demo:true,name:'[EXEMPLO] '+n,room:(db.rooms.find(r=>r.id==='r'+i)||db.rooms[0]).id,link:'',price,qty,priority,status:'quero',notes:'Valor fictício',history:[],paid:null}));
+    commit();toast('Exemplos carregados.');
+  }
+  if(a==='nodemo'){db.products=db.products.filter(x=>!x.demo);commit();toast('Exemplos removidos.')}
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='fq'){f.q=e.target.value;$('#list').innerHTML=cards(filtered())}
+  if(e.target.id==='notes'){db.notes=e.target.value;save()}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  if(t.dataset.f){f[t.dataset.f]=t.value;$('#list').innerHTML=cards(filtered())}
+  if(t.id==='imp'&&t.files[0])try{db=validate(JSON.parse(await t.files[0].text()));canSave=true;view='inicio';commit();toast('Backup importado.')}catch(x){toast('Arquivo de backup inválido. Nada foi alterado.')}
+});
+addEventListener('storage',e=>{if(e.key===KEY)try{db=store.load();render()}catch(x){}});
+render();
+if(!canSave)toast('Não foi possível ler os dados salvos neste navegador.');
+</script>
+</body>
+</html>
